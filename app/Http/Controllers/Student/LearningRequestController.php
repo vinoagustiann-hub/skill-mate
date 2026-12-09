@@ -3,28 +3,21 @@
 namespace App\Http\Controllers\Student;
 
 use App\Http\Controllers\Controller;
-use App\Models\UserSkill;
-use App\Models\MentoringSession;
 use App\Models\LearningRequest;
+use App\Models\MentoringSession;
 use App\Models\SessionParticipant;
-use Illuminate\Support\Facades\DB;
+use App\Models\UserSkill;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\View\View;
 
 class LearningRequestController extends Controller
 {
-    public function create($userSkillId)
+    public function create(int|string $userSkillId): View
     {
-        $userSkill = UserSkill::with([
-            'user',
-            'skill'
-        ])
-            ->where('status', 'active')
-            ->where('user_id', '!=', Auth::id())
-            ->whereHas('user', function ($query) {
-                $query->where('status', 'active');
-            })
-            ->findOrFail($userSkillId);
+        $userSkill = $this->findActiveMentorSkill((int) $userSkillId, true);
 
         $sessions = MentoringSession::where('user_skill_id', $userSkill->id)
             ->where('status', 'upcoming')
@@ -32,31 +25,19 @@ class LearningRequestController extends Controller
             ->orderBy('starts_at')
             ->get();
 
-        return view('student.learning-requests.create', compact(
-            'userSkill',
-            'sessions'
-        ));
+        return view('student.learning-requests.create', compact('userSkill', 'sessions'));
     }
 
-    public function store(Request $request, $userSkillId)
+    public function store(Request $request, int|string $userSkillId): RedirectResponse
     {
-        $userSkill = UserSkill::where('status', 'active')
-            ->where('user_id', '!=', Auth::id())
-            ->whereHas('user', function ($query) {
-                $query->where('status', 'active');
-            })
-            ->findOrFail($userSkillId);
+        $userSkill = $this->findActiveMentorSkill((int) $userSkillId);
 
         $validated = $request->validate([
             'mentoring_session_id' => 'required|integer|exists:mentoring_sessions,id',
             'learning_objective' => 'required|string|max:2000',
         ]);
 
-        $result = DB::transaction(function () use (
-            $validated,
-            $userSkill
-        ) {
-            // Ambil sesi dan kunci selama transaksi
+        $error = DB::transaction(function () use ($validated, $userSkill): ?string {
             $session = MentoringSession::where('id', $validated['mentoring_session_id'])
                 ->where('user_skill_id', $userSkill->id)
                 ->where('status', 'upcoming')
@@ -64,11 +45,7 @@ class LearningRequestController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Periksa apakah masih ada permintaan aktif
-            $existingRequest = LearningRequest::where(
-                'requester_id',
-                Auth::id()
-            )
+            $existingRequest = LearningRequest::where('requester_id', Auth::id())
                 ->where('mentoring_session_id', $session->id)
                 ->whereIn('status', ['pending', 'accepted'])
                 ->exists();
@@ -77,7 +54,6 @@ class LearningRequestController extends Controller
                 return 'Kamu sudah memiliki permintaan aktif untuk sesi ini.';
             }
 
-            // Simpan permintaan belajar
             LearningRequest::create([
                 'requester_id' => Auth::id(),
                 'user_skill_id' => $userSkill->id,
@@ -90,8 +66,8 @@ class LearningRequestController extends Controller
             return null;
         });
 
-        if ($result !== null) {
-            return back()->with('error', $result);
+        if ($error !== null) {
+            return back()->with('error', $error);
         }
 
         return redirect()
@@ -99,30 +75,21 @@ class LearningRequestController extends Controller
             ->with('success', 'Permintaan belajar berhasil dikirim.');
     }
 
-
-
-    public function incoming()
+    public function incoming(): View
     {
         $requests = LearningRequest::with([
             'requester',
             'userSkill.skill',
-            'mentoringSession'
+            'mentoringSession',
         ])
-            ->whereHas('userSkill', function ($query) {
+            ->whereHas('userSkill', function ($query): void {
                 $query->where('user_id', Auth::id());
             })
-            ->where(function ($query) {
-                // Permintaan yang belum diproses tetap ditampilkan
+            ->where(function ($query): void {
                 $query->where('status', 'pending')
-
-                    // Permintaan yang sudah diproses hanya tampil 24 jam
-                    ->orWhere(function ($subQuery) {
-                        $subQuery->whereIn('status', [
-                            'accepted',
-                            'rejected',
-                            'cancelled',
-                        ])
-                        ->where('updated_at', '>=', now()->subDay());
+                    ->orWhere(function ($subQuery): void {
+                        $subQuery->whereIn('status', ['accepted', 'rejected', 'cancelled'])
+                            ->where('updated_at', '>=', now()->subDay());
                     });
             })
             ->latest()
@@ -131,78 +98,46 @@ class LearningRequestController extends Controller
         return view('student.learning-requests.incoming', compact('requests'));
     }
 
-    public function updateStatus(Request $request, $id)
+    public function updateStatus(Request $request, int|string $id): RedirectResponse
     {
         $validated = $request->validate([
             'status' => 'required|in:accepted,rejected',
         ]);
 
-        $result = DB::transaction(function () use ($id, $validated) {
-
-            // Ambil permintaan dan pastikan milik mentor yang sedang login
-            $learningRequest = LearningRequest::whereHas(
-                'userSkill',
-                function ($query) {
-                    $query->where('user_id', Auth::id());
-                }
-            )
+        $error = DB::transaction(function () use ($id, $validated): ?string {
+            $learningRequest = LearningRequest::whereHas('userSkill', function ($query): void {
+                $query->where('user_id', Auth::id());
+            })
                 ->lockForUpdate()
                 ->findOrFail($id);
 
-            // Pastikan permintaan belum pernah diproses
             if ($learningRequest->status !== 'pending') {
                 return 'Permintaan ini sudah diproses.';
             }
 
-            // Jika mentor menerima permintaan
             if ($validated['status'] === 'accepted') {
-
-                // Ambil sesi dan kunci selama transaksi berlangsung
-                $session = MentoringSession::whereKey(
-                    $learningRequest->mentoring_session_id
-                )
+                $session = MentoringSession::whereKey($learningRequest->mentoring_session_id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                // Pastikan sesi masih bisa menerima peserta
-                if (
-                    $session->status !== 'upcoming' ||
-                    $session->starts_at->lte(now())
-                ) {
+                if ($session->status !== 'upcoming' || $session->starts_at->lte(now())) {
                     return 'Sesi mentoring sudah dimulai atau tidak tersedia.';
                 }
 
-                // Cek apakah siswa sudah terdaftar sebelumnya
-                $alreadyRegistered = SessionParticipant::where(
-                    'session_id',
-                    $session->id
-                )
-                    ->where(
-                        'student_id',
-                        $learningRequest->requester_id
-                    )
+                $alreadyRegistered = SessionParticipant::where('session_id', $session->id)
+                    ->where('student_id', $learningRequest->requester_id)
                     ->exists();
 
-                // Hitung peserta yang masih menempati kuota
-                if (!$alreadyRegistered) {
-
-                    $participantCount = SessionParticipant::where(
-                        'session_id',
-                        $session->id
-                    )
-                        ->whereIn('attendance_status', [
-                            'registered',
-                            'present',
-                        ])
+                if (! $alreadyRegistered) {
+                    $participantCount = SessionParticipant::where('session_id', $session->id)
+                        ->whereIn('attendance_status', ['registered', 'present'])
                         ->count();
 
-                    // Tolak penerimaan jika kuota sudah penuh
                     if ($participantCount >= $session->quota) {
                         return 'Maaf, kuota sesi mentoring sudah penuh.';
                     }
                 }
 
-                // Daftarkan siswa sebagai peserta
                 SessionParticipant::firstOrCreate(
                     [
                         'session_id' => $session->id,
@@ -215,96 +150,88 @@ class LearningRequestController extends Controller
                 );
             }
 
-            // Perbarui status permintaan
-            $learningRequest->update([
-                'status' => $validated['status'],
-            ]);
+            $learningRequest->update(['status' => $validated['status']]);
 
             return null;
         });
 
-        // Jika ada kendala, tampilkan pesan error
-        if ($result !== null) {
-            return back()->with('error', $result);
+        if ($error !== null) {
+            return back()->with('error', $error);
         }
 
-        return back()->with(
-            'success',
-            'Status permintaan belajar berhasil diperbarui.'
-        );
+        return back()->with('success', 'Status permintaan belajar berhasil diperbarui.');
     }
 
+    public function myRequests(): View
+    {
+        $requests = LearningRequest::with([
+            'userSkill.skill',
+            'userSkill.user',
+            'mentoringSession',
+        ])
+            ->where('requester_id', Auth::id())
+            ->where(function ($query): void {
+                $query->where('status', 'pending')
+                    ->orWhere(function ($subQuery): void {
+                        $subQuery->whereIn('status', ['rejected', 'cancelled'])
+                            ->where('updated_at', '>=', now()->subHours(24));
+                    })
+                    ->orWhere(function ($subQuery): void {
+                        $subQuery->where('status', 'accepted')
+                            ->whereHas('mentoringSession', function ($sessionQuery): void {
+                                $sessionQuery->where('ends_at', '>=', now()->subHours(24));
+                            });
+                    });
+            })
+            ->latest()
+            ->get();
 
-
-public function myRequests()
-{
-    $requests = LearningRequest::with([
-        'userSkill.skill',
-        'userSkill.user',
-        'mentoringSession'
-    ])
-        ->where('requester_id', Auth::id())
-        ->where(function ($query) {
-            // Permintaan yang masih menunggu tetap ditampilkan
-            $query->where('status', 'pending')
-
-                // Permintaan ditolak atau dibatalkan:
-                // ditampilkan selama 24 jam sejak perubahan status
-                ->orWhere(function ($subQuery) {
-                    $subQuery->whereIn('status', ['rejected', 'cancelled'])
-                        ->where('updated_at', '>=', now()->subHours(24));
-                })
-
-                // Permintaan diterima:
-                // ditampilkan sampai 24 jam setelah sesi berakhir
-                ->orWhere(function ($subQuery) {
-                    $subQuery->where('status', 'accepted')
-                        ->whereHas('mentoringSession', function ($sessionQuery) {
-                            $sessionQuery->where(
-                                'ends_at',
-                                '>=',
-                                now()->subHours(24)
-                            );
-                        });
-                });
-        })
-        ->latest()
-        ->get();
-
-    return view('student.learning-requests.my-requests', compact('requests'));
-}
-
-
-    public function openMeetingLink($id)
-{
-    $learningRequest = LearningRequest::with('mentoringSession')
-        ->where('requester_id', Auth::id())
-        ->findOrFail($id);
-
-    if ($learningRequest->status !== 'accepted') {
-        abort(403, 'Permintaan belajar belum diterima mentor.');
+        return view('student.learning-requests.my-requests', compact('requests'));
     }
 
-    $session = $learningRequest->mentoringSession;
+    public function openMeetingLink(int|string $id): RedirectResponse
+    {
+        $learningRequest = LearningRequest::with('mentoringSession')
+            ->where('requester_id', Auth::id())
+            ->findOrFail($id);
 
-    if (!$session || $session->meeting_type !== 'online') {
-        abort(403, 'Link meeting tidak tersedia.');
+        if ($learningRequest->status !== 'accepted') {
+            abort(403, 'Permintaan belajar belum diterima mentor.');
+        }
+
+        $session = $learningRequest->mentoringSession;
+
+        if (! $session || $session->meeting_type !== 'online') {
+            abort(403, 'Link meeting tidak tersedia.');
+        }
+
+        $url = (string) $session->location;
+        $host = parse_url($url, PHP_URL_HOST);
+
+        if (
+            ! $url ||
+            parse_url($url, PHP_URL_SCHEME) !== 'https' ||
+            $host !== 'meet.google.com'
+        ) {
+            abort(403, 'Link Google Meet tidak valid.');
+        }
+
+        return redirect()->away($url);
     }
 
-    $url = $session->location;
+    private function findActiveMentorSkill(int $userSkillId, bool $withRelations = false): UserSkill
+    {
+        $query = UserSkill::query()
+            ->where('status', 'active')
+            ->where('user_id', '!=', Auth::id())
+            ->whereHas('user', function ($q): void {
+                $q->where('status', 'active');
+            });
 
-    $host = parse_url($url, PHP_URL_HOST);
+        if ($withRelations) {
+            $query->with(['user', 'skill']);
+        }
 
-    if (
-        !$url ||
-        parse_url($url, PHP_URL_SCHEME) !== 'https' ||
-        $host !== 'meet.google.com'
-    ) {
-        abort(403, 'Link Google Meet tidak valid.');
+        return $query->findOrFail($userSkillId);
     }
-
-    return redirect()->away($url);
-}
-
-
 }

@@ -351,7 +351,6 @@
                     Ingat saya
                 </label>
 
-                <a class="forgot" href="#">Lupa kata sandi?</a>
             </div>
 
             <button type="submit">Masuk Sekarang&nbsp; →</button>

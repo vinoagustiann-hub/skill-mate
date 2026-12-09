@@ -4,31 +4,28 @@ namespace App\Http\Controllers\Student;
 
 use App\Http\Controllers\Controller;
 use App\Models\MentoringSession;
-use App\Models\UserSkill;
 use App\Models\SessionParticipant;
+use App\Models\UserSkill;
 use App\Services\QrCodeService;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
+use Closure;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
+use Illuminate\View\View;
 
 class MentoringSessionController extends Controller
 {
-
-    public function index()
+    public function index(): View
     {
-        $sessions = MentoringSession::with([
-            'userSkill.skill'
-        ])
+        $sessions = MentoringSession::with(['userSkill.skill'])
             ->where('created_by', Auth::id())
-            // Sembunyikan sesi yang sudah berakhir lebih dari 24 jam
             ->where('ends_at', '>', now()->subDay())
             ->latest()
             ->get();
 
-        // Tentukan status berdasarkan waktu aktual
         foreach ($sessions as $session) {
             if ($session->status === 'cancelled') {
                 $session->display_status = 'cancelled';
@@ -44,8 +41,7 @@ class MentoringSessionController extends Controller
         return view('student.sessions.index', compact('sessions'));
     }
 
-
-    public function create()
+    public function create(): View
     {
         $userSkills = UserSkill::with('skill')
             ->where('user_id', Auth::id())
@@ -55,62 +51,20 @@ class MentoringSessionController extends Controller
         return view('student.sessions.create', compact('userSkills'));
     }
 
-    public function store(Request $request, QrCodeService $qrCodeService)
+    public function store(Request $request, QrCodeService $qrCodeService): RedirectResponse
     {
-        $validated = $request->validate([
-    'user_skill_id' => 'required|integer',
-    'title' => 'required|string|max:255',
-    'description' => 'required|string',
-    'starts_at' => 'required|date|after:now',
-    'ends_at' => 'required|date|after:starts_at',
-    'meeting_type' => 'required|in:offline,online',
-    'location' => [
-        'required',
-        'string',
-        'max:500',
-        function ($attribute, $value, $fail) use ($request) {
-            if (
-                $request->meeting_type === 'online' &&
-                !preg_match('/^https:\/\/meet\.google\.com\//i', $value)
-            ) {
-                $fail('Link mentoring online harus menggunakan Google Meet.');
-            }
-        },
-    ],
-], [
-    'meeting_type.required' => 'Silakan pilih metode mentoring.',
-    'location.required' => 'Lokasi atau link meeting wajib diisi.',
-]);
+        $validated = $this->validateSession($request);
 
-        // Pastikan skill benar-benar milik siswa yang login
         $userSkill = UserSkill::where('id', $validated['user_skill_id'])
             ->where('user_id', Auth::id())
             ->where('status', 'active')
             ->firstOrFail();
 
-        // Ambil pengaturan platform
-        $settingsPath = storage_path('app/skillmate-settings.json');
-
-        $settings = File::exists($settingsPath)
-            ? json_decode(File::get($settingsPath), true) ?? []
-            : [];
-
+        $settings = $this->getSettings();
         $quota = (int) ($settings['default_quota'] ?? 15);
-        $qrExpiry = (int) ($settings['qr_expiry'] ?? 10);
+        $startsAt = Carbon::parse($validated['starts_at']);
+        $endsAt = Carbon::parse($validated['ends_at']);
 
-        // Tentukan waktu presensi
-        $startsAt = \Carbon\Carbon::parse($validated['starts_at']);
-        $endsAt = \Carbon\Carbon::parse($validated['ends_at']);
-
-        // Tentukan masa berlaku QR Code dari pengaturan Admin
-        $qrExpiresAt = $startsAt->copy()->addMinutes($qrExpiry);
-
-        // QR Code tidak boleh berlaku melebihi waktu berakhir sesi
-        if ($qrExpiresAt->gt($endsAt)) {
-            $qrExpiresAt = $endsAt->copy();
-        }
-
-        // Buat sesi mentoring
         $session = MentoringSession::create([
             'user_skill_id' => $userSkill->id,
             'created_by' => Auth::id(),
@@ -122,16 +76,15 @@ class MentoringSessionController extends Controller
             'meeting_type' => $validated['meeting_type'],
             'quota' => $quota,
             'qr_token' => Str::random(64),
-            'qr_expires_at' => $qrExpiresAt,
+            'qr_expires_at' => $this->calculateQrExpiry($startsAt, $endsAt, $settings),
             'checkin_opens_at' => $startsAt,
             'checkin_closes_at' => $endsAt,
             'status' => 'upcoming',
         ]);
 
-        // Hasilkan gambar QR Code
         $qrCodeService->generate(
-            url('/student/check-in/' . $session->qr_token),
-            'session-' . $session->id
+            url('/student/check-in/'.$session->qr_token),
+            'session-'.$session->id
         );
 
         return redirect()
@@ -139,7 +92,7 @@ class MentoringSessionController extends Controller
             ->with('success', 'Sesi mentoring berhasil dibuat dan QR Code telah dihasilkan.');
     }
 
-    public function show($id)
+    public function show(int|string $id): View
     {
         $session = MentoringSession::with([
             'userSkill.skill',
@@ -152,17 +105,13 @@ class MentoringSessionController extends Controller
         return view('student.sessions.show', compact('session'));
     }
 
-    public function edit($id)
+    public function edit(int|string $id): View|RedirectResponse
     {
         $session = MentoringSession::with('userSkill.skill')
             ->where('created_by', Auth::id())
             ->findOrFail($id);
 
-        if (
-            $session->status === 'cancelled' ||
-            $session->starts_at <= now() ||
-            $session->ends_at <= now()
-        ) {
+        if (! $this->isEditable($session)) {
             return redirect()
                 ->route('student.sessions.show', $session->id)
                 ->with('error', 'Sesi yang sudah berlangsung atau dibatalkan tidak dapat diedit.');
@@ -173,50 +122,20 @@ class MentoringSessionController extends Controller
             ->where('status', 'active')
             ->get();
 
-        return view('student.sessions.edit', compact(
-            'session',
-            'userSkills'
-        ));
+        return view('student.sessions.edit', compact('session', 'userSkills'));
     }
 
-
-    public function update(Request $request, $id, QrCodeService $qrCodeService)
+    public function update(Request $request, int|string $id, QrCodeService $qrCodeService): RedirectResponse
     {
-        $session = MentoringSession::where('created_by', Auth::id())
-            ->findOrFail($id);
+        $session = MentoringSession::where('created_by', Auth::id())->findOrFail($id);
 
-        if (
-            in_array($session->status, ['cancelled', 'completed']) ||
-            $session->starts_at <= now() ||
-            $session->ends_at <= now()
-        ) {
+        if (! $this->isEditable($session)) {
             return redirect()
                 ->route('student.sessions.show', $session->id)
                 ->with('error', 'Sesi yang sudah berlangsung atau dibatalkan tidak dapat diedit.');
         }
 
-        $validated = $request->validate([
-            'user_skill_id' => 'required|integer',
-            'title' => 'required|string|max:255',
-            'description' => 'required|string',
-            'starts_at' => 'required|date|after:now',
-            'ends_at' => 'required|date|after:starts_at',
-            'meeting_type' => 'required|in:offline,online',
-            'location' => [
-                'required',
-                'string',
-                'max:500',
-                function ($attribute, $value, $fail) use ($request) {
-                    if (
-                        $request->meeting_type === 'online' &&
-                        !preg_match('/^https:\/\/meet\.google\.com\//i', $value)
-                    ) {
-                        $fail('Link mentoring online harus menggunakan Google Meet.');
-                    }
-                },
-            ],
-            'quota' => 'required|integer|min:1',
-        ]);
+        $validated = $this->validateSession($request, true);
 
         $userSkill = UserSkill::where('id', $validated['user_skill_id'])
             ->where('user_id', Auth::id())
@@ -227,7 +146,7 @@ class MentoringSessionController extends Controller
             ->whereIn('attendance_status', ['registered', 'present'])
             ->count();
 
-        if ($validated['quota'] < $registeredParticipants) {
+        if ((int) $validated['quota'] < $registeredParticipants) {
             return back()
                 ->withInput()
                 ->with('error', 'Kuota tidak boleh lebih kecil dari jumlah peserta yang sudah terdaftar.');
@@ -235,24 +154,7 @@ class MentoringSessionController extends Controller
 
         $startsAt = Carbon::parse($validated['starts_at']);
         $endsAt = Carbon::parse($validated['ends_at']);
-
-        // Ambil pengaturan masa berlaku QR Code
-        $settingsPath = storage_path('app/skillmate-settings.json');
-
-        $settings = File::exists($settingsPath)
-            ? json_decode(File::get($settingsPath), true)
-            : [];
-
-        $qrExpiry = (int) ($settings['qr_expiry'] ?? 10);
-
-        $qrExpiresAt = $startsAt->copy()->addMinutes($qrExpiry);
-
-        if ($qrExpiresAt->gt($endsAt)) {
-            $qrExpiresAt = $endsAt->copy();
-        }
-
-        $scheduleChanged = $session->starts_at->ne($startsAt) ||
-            $session->ends_at->ne($endsAt);
+        $scheduleChanged = $session->starts_at->ne($startsAt) || $session->ends_at->ne($endsAt);
 
         $session->update([
             'user_skill_id' => $userSkill->id,
@@ -265,24 +167,18 @@ class MentoringSessionController extends Controller
             'quota' => $validated['quota'],
             'checkin_opens_at' => $startsAt,
             'checkin_closes_at' => $endsAt,
-            'qr_expires_at' => $qrExpiresAt,
-            'qr_token' => $scheduleChanged
-                ? Str::random(64)
-                : $session->qr_token,
+            'qr_expires_at' => $this->calculateQrExpiry($startsAt, $endsAt, $this->getSettings()),
+            'qr_token' => $scheduleChanged ? Str::random(64) : $session->qr_token,
         ]);
 
-        // Perbarui waktu pada permintaan belajar jika jadwal berubah
         if ($scheduleChanged) {
             $session->learningRequests()
                 ->whereIn('status', ['pending', 'accepted'])
-                ->update([
-                    'preferred_at' => $startsAt,
-                ]);
+                ->update(['preferred_at' => $startsAt]);
 
-            // Buat ulang QR Code dengan token terbaru
             $qrCodeService->generate(
-                url('/student/check-in/' . $session->qr_token),
-                'session-' . $session->id
+                url('/student/check-in/'.$session->qr_token),
+                'session-'.$session->id
             );
         }
 
@@ -291,67 +187,145 @@ class MentoringSessionController extends Controller
             ->with('success', 'Sesi mentoring berhasil diperbarui.');
     }
 
+    public function cancel(int|string $id): RedirectResponse
+    {
+        $session = MentoringSession::where('created_by', Auth::id())->findOrFail($id);
 
-    public function showCheckIn($token)
-{
-    $session = MentoringSession::where('qr_token', $token)
-        ->firstOrFail();
+        if (! $this->isEditable($session)) {
+            return redirect()
+                ->route('student.sessions.show', $session->id)
+                ->with('error', 'Sesi yang sudah berlangsung atau dibatalkan tidak dapat dibatalkan.');
+        }
 
-    if ($session->status === 'cancelled') {
-        return back()->with(
-            'error',
-            'Sesi mentoring ini sudah dibatalkan. Check-in tidak dapat dilakukan.'
-        );
+        $session->update(['status' => 'cancelled']);
+
+        return redirect()
+            ->route('student.sessions.show', $session->id)
+            ->with('success', 'Sesi mentoring berhasil dibatalkan.');
     }
 
-    $participant = SessionParticipant::where('session_id', $session->id)
-        ->where('student_id', Auth::id())
-        ->first();
+    public function showCheckIn(string $token): View|RedirectResponse
+    {
+        $session = MentoringSession::where('qr_token', $token)->firstOrFail();
 
-    if (!$participant) {
-        abort(403, 'Kamu tidak terdaftar sebagai peserta sesi ini.');
+        if ($session->status === 'cancelled') {
+            return back()->with('error', 'Sesi mentoring ini sudah dibatalkan. Check-in tidak dapat dilakukan.');
+        }
+
+        $this->findRegisteredParticipant($session->id);
+
+        return view('student.sessions.check-in', compact('session'));
     }
 
-    return view('student.sessions.check-in', compact('session'));
-}
+    public function checkIn(string $token): RedirectResponse
+    {
+        $session = MentoringSession::where('qr_token', $token)->firstOrFail();
+        $participant = $this->findRegisteredParticipant($session->id);
 
-public function checkIn($token)
-{
-    $session = MentoringSession::where('qr_token', $token)
-        ->firstOrFail();
+        if ($participant->attendance_status === 'present') {
+            return back()->with('error', 'Kehadiran kamu sudah tercatat.');
+        }
 
-    $participant = SessionParticipant::where('session_id', $session->id)
-        ->where('student_id', Auth::id())
-        ->first();
+        if (
+            ! $session->checkin_opens_at ||
+            ! $session->checkin_closes_at ||
+            now()->lt($session->checkin_opens_at) ||
+            now()->gt($session->checkin_closes_at)
+        ) {
+            return back()->with('error', 'Check-in belum dibuka atau sudah ditutup.');
+        }
 
-    if (!$participant) {
-        abort(403, 'Kamu tidak terdaftar sebagai peserta sesi ini.');
+        if (! $session->qr_expires_at || now()->gt($session->qr_expires_at)) {
+            return back()->with('error', 'QR Code sudah kedaluwarsa.');
+        }
+
+        $participant->update([
+            'attended_at' => now(),
+            'attendance_status' => 'present',
+        ]);
+
+        return redirect()
+            ->route('student.learning-requests.my-requests')
+            ->with('success', 'Check-in berhasil! Kehadiran kamu sudah tercatat.');
     }
 
-    if ($participant->attendance_status === 'present') {
-        return back()->with('error', 'Kehadiran kamu sudah tercatat.');
+    /**
+     * @return array<string, mixed>
+     */
+    private function validateSession(Request $request, bool $includeQuota = false): array
+    {
+        $rules = [
+            'user_skill_id' => ['required', 'integer'],
+            'title' => ['required', 'string', 'max:255'],
+            'description' => ['required', 'string'],
+            'starts_at' => ['required', 'date', 'after:now'],
+            'ends_at' => ['required', 'date', 'after:starts_at'],
+            'meeting_type' => ['required', 'in:offline,online'],
+            'location' => [
+                'required',
+                'string',
+                'max:500',
+                function (string $attribute, mixed $value, Closure $fail) use ($request): void {
+                    if (
+                        $request->input('meeting_type') === 'online' &&
+                        ! preg_match('/^https:\/\/meet\.google\.com\//i', (string) $value)
+                    ) {
+                        $fail('Link mentoring online harus menggunakan Google Meet.');
+                    }
+                },
+            ],
+        ];
+
+        if ($includeQuota) {
+            $rules['quota'] = ['required', 'integer', 'min:1'];
+        }
+
+        return $request->validate($rules, [
+            'meeting_type.required' => 'Silakan pilih metode mentoring.',
+            'location.required' => 'Lokasi atau link meeting wajib diisi.',
+        ]);
     }
 
-    if (
-        !$session->checkin_opens_at ||
-        !$session->checkin_closes_at ||
-        now()->lt($session->checkin_opens_at) ||
-        now()->gt($session->checkin_closes_at)
-    ) {
-        return back()->with('error', 'Check-in belum dibuka atau sudah ditutup.');
+    private function isEditable(MentoringSession $session): bool
+    {
+        return ! in_array($session->status, ['cancelled', 'completed'], true)
+            && $session->starts_at > now()
+            && $session->ends_at > now();
     }
 
-    if (!$session->qr_expires_at || now()->gt($session->qr_expires_at)) {
-        return back()->with('error', 'QR Code sudah kedaluwarsa.');
+    /**
+     * @return array<string, mixed>
+     */
+    private function getSettings(): array
+    {
+        $path = storage_path('app/skillmate-settings.json');
+
+        return File::exists($path)
+            ? json_decode(File::get($path), true) ?? []
+            : [];
     }
 
-    $participant->update([
-        'attended_at' => now(),
-        'attendance_status' => 'present',
-    ]);
+    /**
+     * @param  array<string, mixed>  $settings
+     */
+    private function calculateQrExpiry(Carbon $startsAt, Carbon $endsAt, array $settings): Carbon
+    {
+        $qrExpiry = (int) ($settings['qr_expiry'] ?? 10);
+        $qrExpiresAt = $startsAt->copy()->addMinutes($qrExpiry);
 
-    return redirect()
-        ->route('student.learning-requests.my-requests')
-        ->with('success', 'Check-in berhasil! Kehadiran kamu sudah tercatat.');
-}
+        return $qrExpiresAt->gt($endsAt) ? $endsAt->copy() : $qrExpiresAt;
+    }
+
+    private function findRegisteredParticipant(int $sessionId): SessionParticipant
+    {
+        $participant = SessionParticipant::where('session_id', $sessionId)
+            ->where('student_id', Auth::id())
+            ->first();
+
+        if (! $participant) {
+            abort(403, 'Kamu tidak terdaftar sebagai peserta sesi ini.');
+        }
+
+        return $participant;
+    }
 }

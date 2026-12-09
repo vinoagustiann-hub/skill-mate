@@ -2,24 +2,26 @@
 
 namespace App\Http\Controllers\Student;
 
-use App\Models\User;
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\View\View;
 
 class ProfileController extends Controller
 {
-    public function index()
+    public function index(): View
     {
         $user = Auth::user();
 
         return view('student.profile.index', compact('user'));
     }
 
-    public function update(Request $request)
+    public function update(Request $request): RedirectResponse
     {
         /** @var User $user */
         $user = Auth::user();
@@ -42,8 +44,7 @@ class ProfileController extends Controller
                 Storage::disk('public')->delete($user->avatar);
             }
 
-            $validated['avatar'] = $request->file('avatar')
-                ->store('profile-photos', 'public');
+            $validated['avatar'] = $request->file('avatar')->store('profile-photos', 'public');
         }
 
         $user->update($validated);
@@ -53,7 +54,7 @@ class ProfileController extends Controller
             ->with('success', 'Profil berhasil diperbarui.');
     }
 
-    public function updatePassword(Request $request)
+    public function updatePassword(Request $request): RedirectResponse
     {
         /** @var User $user */
         $user = Auth::user();
@@ -68,14 +69,12 @@ class ProfileController extends Controller
             'password.confirmed' => 'Konfirmasi password baru tidak cocok.',
         ]);
 
-        // Memeriksa password lama
-        if (!Hash::check($validated['current_password'], $user->password)) {
+        if (! Hash::check($validated['current_password'], $user->password)) {
             return back()->withErrors([
                 'current_password' => 'Password lama tidak sesuai.',
             ]);
         }
 
-        // Menyimpan password baru
         $user->password = Hash::make($validated['password']);
         $user->save();
 

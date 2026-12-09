@@ -2,80 +2,61 @@
 
 namespace App\Exports;
 
-use App\Models\User;
-use App\Models\Skill;
-use App\Models\MentoringSession;
 use App\Models\LearningRequest;
+use App\Models\MentoringSession;
 use App\Models\SessionParticipant;
 use App\Models\SessionReview;
+use App\Models\Skill;
+use App\Models\User;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithTitle;
 use Maatwebsite\Excel\Events\AfterSheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 
 class ReportExport implements FromCollection, WithEvents, WithTitle
 {
-    protected $tahun;
-
-    public function __construct($tahun)
-    {
-        $this->tahun = $tahun;
-    }
+    public function __construct(protected int|string $tahun) {}
 
     public function collection(): Collection
     {
-        $tahun = $this->tahun;
+        $tahun = (int) $this->tahun;
 
-        // Ringkasan Data
-        $totalPengguna = User::whereHas('role', function ($query) {
+        $totalPengguna = User::whereHas('role', function ($query): void {
             $query->where('name', 'Siswa');
         })->whereYear('created_at', $tahun)->count();
 
         $totalSkill = Skill::whereYear('created_at', $tahun)->count();
-
         $totalSesi = MentoringSession::whereYear('created_at', $tahun)->count();
-
         $totalPermintaan = LearningRequest::whereYear('created_at', $tahun)->count();
 
-        // Status Permintaan
         $requestStatuses = LearningRequest::selectRaw('status, COUNT(*) as total')
             ->whereYear('created_at', $tahun)
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        // Kehadiran Peserta
-        $attendanceStatuses = SessionParticipant::selectRaw(
-            'attendance_status, COUNT(*) as total'
-        )
-            ->whereHas('mentoringSession', function ($query) use ($tahun) {
+        $attendanceStatuses = SessionParticipant::selectRaw('attendance_status, COUNT(*) as total')
+            ->whereHas('mentoringSession', function ($query) use ($tahun): void {
                 $query->whereYear('starts_at', $tahun);
             })
             ->groupBy('attendance_status')
             ->pluck('total', 'attendance_status');
 
-        // Rekap Ulasan
         $totalReviews = SessionReview::whereYear('created_at', $tahun)->count();
-
-        $averageRating = SessionReview::whereYear('created_at', $tahun)
-            ->avg('rating') ?? 0;
+        $averageRating = SessionReview::whereYear('created_at', $tahun)->avg('rating') ?? 0;
 
         $ratingCounts = SessionReview::selectRaw('rating, COUNT(*) as total')
             ->whereYear('created_at', $tahun)
             ->groupBy('rating')
             ->pluck('total', 'rating');
 
-        // Data Bulanan
-        $monthlySessions = MentoringSession::selectRaw(
-            'MONTH(created_at) as month, COUNT(*) as total'
-        )
+        $monthlySessions = MentoringSession::selectRaw('MONTH(created_at) as month, COUNT(*) as total')
             ->whereYear('created_at', $tahun)
             ->groupByRaw('MONTH(created_at)')
             ->pluck('total', 'month');
 
-        $monthlyRequests = LearningRequest::selectRaw(
-            'MONTH(created_at) as month, COUNT(*) as total'
-        )
+        $monthlyRequests = LearningRequest::selectRaw('MONTH(created_at) as month, COUNT(*) as total')
             ->whereYear('created_at', $tahun)
             ->groupByRaw('MONTH(created_at)')
             ->pluck('total', 'month');
@@ -95,7 +76,6 @@ class ReportExport implements FromCollection, WithEvents, WithTitle
             12 => 'Desember',
         ];
 
-        // Susunan Data Excel
         $data = [
             ['LAPORAN SKILLMATE'],
             ['Tahun', $tahun],
@@ -122,7 +102,6 @@ class ReportExport implements FromCollection, WithEvents, WithTitle
             ['Rata-rata Rating', round($averageRating, 2)],
         ];
 
-        // Jumlah Rating
         for ($rating = 5; $rating >= 1; $rating--) {
             $data[] = [
                 "Rating {$rating} Bintang",
@@ -149,7 +128,6 @@ class ReportExport implements FromCollection, WithEvents, WithTitle
     {
         return 'Laporan SkillMate';
     }
-
 
     public function registerEvents(): array
     {
@@ -294,7 +272,7 @@ class ReportExport implements FromCollection, WithEvents, WithTitle
 
                 // Tinggi baris
                 for ($row = 2; $row <= $lastRow; $row++) {
-                    if (!in_array($row, $sectionRows) && $row !== 26) {
+                    if (! in_array($row, $sectionRows) && $row !== 26) {
                         $sheet->getRowDimension($row)->setRowHeight(23);
                     }
                 }
@@ -304,7 +282,7 @@ class ReportExport implements FromCollection, WithEvents, WithTitle
 
                 // Pengaturan cetak
                 $sheet->getPageSetup()->setOrientation(
-                    \PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::ORIENTATION_LANDSCAPE
+                    PageSetup::ORIENTATION_LANDSCAPE
                 );
 
                 $sheet->getPageSetup()->setFitToPage(true);
