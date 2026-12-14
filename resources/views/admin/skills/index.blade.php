@@ -153,6 +153,21 @@
             </p>
         </div>
 
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="{{ route('admin.skills.export') }}" style="
+            display:inline-block;
+            background:#e8f5f2;
+            color:#087f70;
+            text-decoration:none;
+            padding:11px 18px;
+            border-radius:7px;
+            font-size:13px;
+            font-weight:600;
+        ">
+            <i class="fas fa-file-excel"></i>
+            Export Excel
+        </a>
+
         <a href="{{ route('admin.skills.create') }}" style="
             display:inline-block;
             background:#087f70;
@@ -164,6 +179,9 @@
         ">
             + Tambah Skill
         </a>
+    </div>
+
+
     </div>
 
     <div style="

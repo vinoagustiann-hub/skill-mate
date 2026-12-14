@@ -107,6 +107,66 @@
         text-align: center;
         color: #64748b;
     }
+
+    .date-search {
+        display: flex;
+        align-items: end;
+        gap: 12px;
+        padding: 16px;
+        margin-bottom: 20px;
+        background: #fff;
+        border: 1px solid #e5ece9;
+        border-radius: 10px;
+    }
+
+    .date-search-input {
+        flex: 1;
+    }
+
+    .date-search-input label {
+        display: block;
+        margin-bottom: 7px;
+        font-size: 13px;
+        color: #53615e;
+    }
+
+    .date-search-input input {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid #e2e9e7;
+        border-radius: 7px;
+        font-size: 13px;
+    }
+
+    .btn-search,
+    .btn-reset {
+        padding: 10px 18px;
+        border-radius: 7px;
+        font-size: 13px;
+        text-decoration: none;
+        cursor: pointer;
+    }
+
+    .btn-search {
+        border: none;
+        background: #087f70;
+        color: white;
+    }
+
+    .btn-reset {
+        background: #f1f4f3;
+        color: #53615e;
+    }
+
+    @media (max-width: 600px) {
+        .date-search {
+            flex-wrap: wrap;
+        }
+
+        .date-search-input {
+            flex-basis: 100%;
+        }
+    }
 </style>
 
 @if (session('success'))
@@ -127,6 +187,33 @@
         Pantau permintaan mentoring yang sudah kamu kirim kepada mentor.
     </p>
 </div>
+
+<form action="{{ route('student.learning-requests.my-requests') }}"
+    method="GET"
+    class="date-search">
+
+    <div class="date-search-input">
+        <label for="date">Cari berdasarkan tanggal permintaan</label>
+
+        <input
+            type="date"
+            id="date"
+            name="date"
+            value="{{ request('date') }}"
+        >
+    </div>
+
+    <button type="submit" class="btn-search">
+        Cari
+    </button>
+
+    @if(request()->filled('date'))
+        <a href="{{ route('student.learning-requests.my-requests') }}"
+            class="btn-reset">
+            Reset
+        </a>
+    @endif
+</form>
 
 @forelse ($requests as $item)
     <div class="request-card">
@@ -241,7 +328,7 @@
                 </a>
             </div>
         @endif
-        
+
         <div class="request-objective">
             <strong>Tujuan Belajar</strong>
             <p class="mb-0 mt-2">

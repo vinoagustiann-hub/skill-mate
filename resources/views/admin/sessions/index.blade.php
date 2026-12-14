@@ -203,8 +203,17 @@
     </div>
 
     <div class="filter-section">
-        <input type="text" id="searchSession"
-            placeholder="Cari nama sesi, mentor, atau skill...">
+        <input
+            type="text"
+            id="searchSession"
+            placeholder="Cari nama sesi, mentor, atau skill..."
+        >
+
+        <input
+            type="date"
+            id="filterDateFrom"
+            title="Tanggal mulai"
+        >
 
         <select id="filterStatus">
             <option value="">Semua Status</option>
@@ -246,86 +255,99 @@
 <script src="https://cdn.datatables.net/2.3.4/js/dataTables.min.js"></script>
 
 <script>
-$(document).ready(function () {
+    $(document).ready(function () {
 
-    let table = $('#sessionTable').DataTable({
-        processing: true,
-        serverSide: true,
-        ajax: {
-            url: "{{ route('admin.sessions.data') }}",
-            data: function (d) {
-                d.status = $('#filterStatus').val();
+        let table = $('#sessionTable').DataTable({
+            processing: true,
+            serverSide: true,
+
+            ajax: {
+                url: "{{ route('admin.sessions.data') }}",
+                data: function (d) {
+                    d.status = $('#filterStatus').val();
+                    d.date_from = $('#filterDateFrom').val();
+                }
+            },
+
+            columns: [
+                {
+                    data: 'DT_RowIndex',
+                    name: 'DT_RowIndex',
+                    orderable: false,
+                    searchable: false
+                },
+                {
+                    data: 'title',
+                    name: 'title'
+                },
+                {
+                    data: 'mentor',
+                    name: 'mentor'
+                },
+                {
+                    data: 'skill',
+                    name: 'skill'
+                },
+                {
+                    data: 'schedule',
+                    name: 'starts_at',
+                    searchable: false
+                },
+                {
+                    data: 'participants',
+                    name: 'participants_count',
+                    searchable: false
+                },
+                {
+                    data: 'status_label',
+                    name: 'status',
+                    orderable: false,
+                    searchable: false
+                },
+                {
+                    data: 'action',
+                    name: 'action',
+                    orderable: false,
+                    searchable: false
+                }
+            ],
+
+            order: [[4, 'desc']],
+            pageLength: 10,
+            lengthMenu: [10, 25, 50],
+            dom: 'rt<"bottom"ip>',
+
+            language: {
+                processing: 'Memuat data...',
+                emptyTable: 'Belum ada sesi mentoring',
+                zeroRecords: 'Data tidak ditemukan',
+                info: 'Menampilkan _START_ sampai _END_ dari _TOTAL_ sesi',
+                infoEmpty: 'Tidak ada data sesi',
+                infoFiltered: '(disaring dari _MAX_ total sesi)',
+                paginate: {
+                    first: 'Pertama',
+                    last: 'Terakhir',
+                    next: 'Berikutnya',
+                    previous: 'Sebelumnya'
+                }
             }
-        },
-        columns: [
-            {
-                data: 'DT_RowIndex',
-                name: 'DT_RowIndex',
-                orderable: false,
-                searchable: false
-            },
-            {
-                data: 'title',
-                name: 'title'
-            },
-            {
-                data: 'mentor',
-                name: 'mentor'
-            },
-            {
-                data: 'skill',
-                name: 'skill'
-            },
-            {
-                data: 'schedule',
-                name: 'starts_at'
-            },
-            {
-                data: 'participants',
-                name: 'participants_count',
-                searchable: false
-            },
-            {
-                data: 'status_label',
-                name: 'status',
-                orderable: false,
-                searchable: false
-            },
-            {
-                data: 'action',
-                name: 'action',
-                orderable: false,
-                searchable: false
-            }
-        ],
-        order: [[4, 'desc']],
-        pageLength: 10,
-        lengthMenu: [10, 25, 50],
-        dom: 'rt<"bottom"ip>',
-        language: {
-            processing: 'Memuat data...',
-            emptyTable: 'Belum ada sesi mentoring',
-            zeroRecords: 'Data tidak ditemukan',
-            info: 'Menampilkan _START_ sampai _END_ dari _TOTAL_ sesi',
-            infoEmpty: 'Tidak ada data sesi',
-            infoFiltered: '(disaring dari _MAX_ total sesi)',
-            paginate: {
-                first: 'Pertama',
-                last: 'Terakhir',
-                next: 'Berikutnya',
-                previous: 'Sebelumnya'
-            }
-        }
-    });
+        });
 
-    $('#searchSession').on('keyup', function () {
-        table.search(this.value).draw();
-    });
+        // Pencarian nama sesi, mentor, dan skill
+        $('#searchSession').on('input', function () {
+            table.search(this.value).draw();
+        });
 
-    $('#filterStatus').on('change', function () {
-        table.draw();
-    });
+        // Filter status
+        $('#filterStatus').on('change', function () {
+            table.draw();
+        });
 
-});
+        // Filter tanggal awal dan akhir
+        $('#filterDateFrom, #filterDateTo').on('change', function () {
+            table.draw();
+        });
+
+    });
 </script>
 @endpush

@@ -245,7 +245,7 @@
                 <div class="detail-item">
                     <label>Jadwal Sesi</label>
                     <p>
-                        {{ $item->mentoringSession->starts_at->format('d M Y, H:i') }}
+                        {{ $item->mentoringSession->starts_at->format('d-M-Y, H:i') }}
                     </p>
                 </div>
 

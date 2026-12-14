@@ -67,6 +67,9 @@ Route::middleware(['auth', 'role:Admin'])
         Route::get('/skills/create', [SkillCatalogController::class, 'createSkill'])->name('skills.create');
         Route::post('/skills', [SkillCatalogController::class, 'storeSkill'])->name('skills.store');
         Route::get('/skills/{id}/edit', [SkillCatalogController::class, 'editSkill'])->name('skills.edit');
+        // Export Excel
+        Route::get('/skills/export', [SkillCatalogController::class, 'exportSkills'])->name('skills.export');
+        
         Route::get('/skills/{id}', [SkillCatalogController::class, 'showSkill'])->name('skills.show');
         Route::put('/skills/{id}', [SkillCatalogController::class, 'updateSkill'])->name('skills.update');
         Route::delete('/skills/{id}', [SkillCatalogController::class, 'destroySkill'])->name('skills.destroy');

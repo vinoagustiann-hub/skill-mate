@@ -75,8 +75,14 @@ class MonitoringController extends Controller
             ->withCount('participants')
             ->select('mentoring_sessions.*');
 
+        // Filter berdasarkan status
         if ($request->filled('status')) {
             $sessions->where('status', $request->status);
+        }
+
+        // Filter berdasarkan tanggal awal
+        if ($request->filled('date_from')) {
+            $sessions->whereDate('starts_at', $request->date_from);
         }
 
         $statuses = [
@@ -88,29 +94,58 @@ class MonitoringController extends Controller
 
         return DataTables::eloquent($sessions)
             ->addIndexColumn()
-            ->addColumn('title', fn (MentoringSession $session): string => e($session->title ?? '-'))
-            ->addColumn('mentor', fn (MentoringSession $session): string => e($session->userSkill->user->name ?? '-'))
-            ->addColumn('skill', fn (MentoringSession $session): string => e($session->userSkill->skill->name ?? '-'))
-            ->addColumn('schedule', fn (MentoringSession $session): string => $session->starts_at?->format('d M Y H:i') ?? '-')
-            ->addColumn('participants', fn (MentoringSession $session): string => $session->participants_count.' / '.$session->quota)
+
+            ->addColumn('title', fn (MentoringSession $session): string =>
+                e($session->title ?? '-')
+            )
+
+            ->addColumn('mentor', fn (MentoringSession $session): string =>
+                e($session->userSkill->user->name ?? '-')
+            )
+
+            ->addColumn('skill', fn (MentoringSession $session): string =>
+                e($session->userSkill->skill->name ?? '-')
+            )
+
+            ->addColumn('schedule', fn (MentoringSession $session): string =>
+                $session->starts_at?->format('d M Y H:i') ?? '-'
+            )
+
+            ->addColumn('participants', fn (MentoringSession $session): string =>
+                $session->participants_count . ' / ' . $session->quota
+            )
+
             ->addColumn('status_label', function (MentoringSession $session) use ($statuses): string {
                 $status = $statuses[$session->status] ?? ['Tidak diketahui', 'upcoming'];
 
-                return '<span class="status '.$status[1].'">'.$status[0].'</span>';
+                return '<span class="status ' . $status[1] . '">' . $status[0] . '</span>';
             })
-            ->addColumn('action', fn (MentoringSession $session): string => view('admin.partials.datatable-actions', [
-                'showUrl' => route('admin.sessions.show', $session->id),
-            ])->render())
+
+            ->addColumn('action', fn (MentoringSession $session): string =>
+                view('admin.partials.datatable-actions', [
+                    'showUrl' => route('admin.sessions.show', $session->id),
+                ])->render()
+            )
+
+            // Pencarian nama sesi
+            ->filterColumn('title', function ($query, string $keyword): void {
+                $query->where('mentoring_sessions.title', 'like', "%{$keyword}%");
+            })
+
+            // Pencarian nama mentor
             ->filterColumn('mentor', function ($query, string $keyword): void {
                 $query->whereHas('userSkill.user', function ($q) use ($keyword): void {
                     $q->where('name', 'like', "%{$keyword}%");
                 });
             })
+
+            // Pencarian nama skill
             ->filterColumn('skill', function ($query, string $keyword): void {
                 $query->whereHas('userSkill.skill', function ($q) use ($keyword): void {
                     $q->where('name', 'like', "%{$keyword}%");
                 });
             })
+
             ->rawColumns(['status_label', 'action'])
             ->toJson();
     }

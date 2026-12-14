@@ -162,32 +162,44 @@ class LearningRequestController extends Controller
         return back()->with('success', 'Status permintaan belajar berhasil diperbarui.');
     }
 
-    public function myRequests(): View
-    {
-        $requests = LearningRequest::with([
-            'userSkill.skill',
-            'userSkill.user',
-            'mentoringSession',
-        ])
-            ->where('requester_id', Auth::id())
-            ->where(function ($query): void {
-                $query->where('status', 'pending')
-                    ->orWhere(function ($subQuery): void {
-                        $subQuery->whereIn('status', ['rejected', 'cancelled'])
-                            ->where('updated_at', '>=', now()->subHours(24));
-                    })
-                    ->orWhere(function ($subQuery): void {
-                        $subQuery->where('status', 'accepted')
-                            ->whereHas('mentoringSession', function ($sessionQuery): void {
-                                $sessionQuery->where('ends_at', '>=', now()->subHours(24));
-                            });
-                    });
-            })
-            ->latest()
-            ->get();
+    public function myRequests(Request $request): View
+{
+    $request->validate([
+        'date' => ['nullable', 'date_format:Y-m-d'],
+    ]);
 
-        return view('student.learning-requests.my-requests', compact('requests'));
+    $requests = LearningRequest::with([
+        'userSkill.skill',
+        'userSkill.user',
+        'mentoringSession',
+    ])
+        ->where('requester_id', Auth::id());
+
+    // Jika tanggal pencarian diisi, tampilkan semua permintaan
+    // yang dibuat pada tanggal tersebut.
+    if ($request->filled('date')) {
+        $requests->whereDate('created_at', $request->date);
+    } else {
+        // Tampilan awal tetap menggunakan aturan sebelumnya.
+        $requests->where(function ($query): void {
+            $query->where('status', 'pending')
+                ->orWhere(function ($subQuery): void {
+                    $subQuery->whereIn('status', ['rejected', 'cancelled'])
+                        ->where('updated_at', '>=', now()->subHours(24));
+                })
+                ->orWhere(function ($subQuery): void {
+                    $subQuery->where('status', 'accepted')
+                        ->whereHas('mentoringSession', function ($sessionQuery): void {
+                            $sessionQuery->where('ends_at', '>=', now()->subHours(24));
+                        });
+                });
+        });
     }
+
+    $requests = $requests->latest()->get();
+
+    return view('student.learning-requests.my-requests', compact('requests'));
+}
 
     public function openMeetingLink(int|string $id): RedirectResponse
     {

@@ -1,4 +1,3 @@
-
 @extends('layouts.student')
 
 @section('title', 'Ajukan Permintaan Belajar')

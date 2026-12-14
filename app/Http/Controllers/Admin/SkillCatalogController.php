@@ -10,6 +10,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 use Yajra\DataTables\Facades\DataTables;
+use App\Exports\SkillExport;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class SkillCatalogController extends Controller
 {
@@ -114,6 +117,14 @@ class SkillCatalogController extends Controller
             })
             ->rawColumns(['action'])
             ->toJson();
+    }
+
+    public function exportSkills(): BinaryFileResponse
+    {
+        return Excel::download(
+            new SkillExport(),
+            'data-skill.xlsx'
+        );
     }
 
     public function createSkill(): View
